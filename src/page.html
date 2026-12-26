@@ -9,16 +9,28 @@
   body { background: var(--page); color: var(--ink); font: 14px/1.4 system-ui, sans-serif; padding: 20px; }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 16px; }
   h1 { font-size: 18px; }
-  h1 select { font-weight: inherit; font-size: inherit; }
+  #projects { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -12px; }
+  #projects a { padding: 6px 12px; border-radius: 6px; color: var(--dim); font-size: 16px; font-weight: 600; text-decoration: none; }
+  #projects a:hover { color: var(--ink); }
+  #projects a[aria-current] { background: var(--grid); color: var(--ink); }
   #now { color: var(--dim); margin-right: auto; }
   #now.bad { color: #ff9f9f; }
   button, select, input { padding: 6px 12px; border: 0; border-radius: 6px; background: var(--card); color: var(--dim); font: inherit; cursor: pointer; }
-  h1 select { color: var(--ink); }
   button[aria-pressed=true] { background: var(--grid); color: var(--ink); }
-  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #338ced; }
-  #range { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 8px; width: 100%; color: var(--dim); }
-  #range[hidden] { display: none; }
-  #range input { color: var(--ink); }
+  button:focus-visible, select:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid #338ced; }
+  #when { position: relative; }
+  #range { position: absolute; z-index: 1; right: 0; top: calc(100% + 8px); width: 300px; max-width: calc(100vw - 40px); padding: 14px; border: 1px solid var(--axis); border-radius: 8px; background: var(--card); color: var(--dim); }
+  #range label { display: grid; grid-template-columns: 44px 1fr; align-items: center; margin-bottom: 8px; }
+  #range input { min-width: 0; background: var(--page); color: var(--ink); cursor: text; }
+  #range input[aria-invalid] { outline: 2px solid #ff9f9f; }
+  #range p { margin-bottom: 10px; font-size: 12px; }
+  #month { display: flex; align-items: center; justify-content: space-between; color: var(--ink); }
+  #days { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-variant-numeric: tabular-nums; }
+  #days span { padding: 4px 0; font-size: 12px; }
+  #days button { padding: 6px 0; border-radius: 0; color: var(--ink); }
+  #days button:hover:enabled { background: var(--axis); }
+  #days button:disabled { color: var(--axis); cursor: default; }
+  #days button.now { font-weight: 700; text-decoration: underline; }
   #filters { display: flex; flex-wrap: wrap; gap: 8px; }
   main { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 16px; }
   section { background: var(--card); border-radius: 8px; padding: 14px 16px 8px; min-width: 0; }
@@ -49,15 +61,20 @@
 </style>
 <header>
   <h1></h1>
+  <nav id="projects" aria-label="Dashboards"></nav>
   <p id="now"></p>
   <div id="filters"></div>
-  <div id="spans"></div>
-  <form id="range" hidden>
-    <label>From <input type="datetime-local" step="1" name="from" required></label>
-    <label>to <input type="datetime-local" step="1" name="to"></label>
-    <span>(now, if left empty)</span>
-    <button>Show</button>
-  </form>
+  <div id="when">
+    <div id="spans"></div>
+    <form id="range" hidden autocomplete="off">
+      <label>From <input name="from" spellcheck="false"></label>
+      <label>To <input name="to" spellcheck="false"></label>
+      <p>Like 9:28 PM, Dec 24 21:30 or now-90m</p>
+      <div id="month"><button type="button" aria-label="The month before">‹</button><b></b><button type="button" aria-label="The month after">›</button></div>
+      <div id="days"></div>
+      <button hidden></button>
+    </form>
+  </div>
 </header>
 <main></main>
 <div id="tip" hidden></div>
@@ -66,7 +83,7 @@
   const SPANS = { '10 min': 600, '1 hour': 3600, '6 hours': 21600, '1 day': 86400, '1 week': 604800, '1 month': 2592000 };
   const H = 200, LEFT = 58, RIGHT = 10, TOP = 12, BOTTOM = 22;
   const $ = (what) => document.querySelector(what), tip = $('#tip');
-  let asked, project, data, timer, answered, pointed = null, dragged = null, drawn = [];
+  let linkProjects = () => {}, asked, project, data, timer, answered, pointed = null, dragged = null, drawn = [];
 
   // What's asked is in the address, so that it can be sent to someone, and Back undoes it. Times are in UTC there.
   function readAddress() {
@@ -74,7 +91,7 @@
     for (const name of ['from', 'to']) if (asked.has(name) && isNaN(Date.parse(asked.get(name)))) asked.delete(name);
     if (asked.has('from')) return asked.delete('seconds');
     asked.delete('to');
-    if (!Object.values(SPANS).includes(+asked.get('seconds'))) asked.set('seconds', 3600);
+    if (!(+asked.get('seconds') >= 60 && Number.isInteger(+asked.get('seconds')))) asked.set('seconds', 3600);
   }
   const written = (seconds) => new Date(Math.round(seconds) * 1000).toISOString().replace('.000', '');
 
@@ -277,22 +294,90 @@
     for (const [name, value] of Object.entries(what)) if (value === '') asked.delete(name); else asked.set(name, value);
     history.pushState(null, '', `#${String(asked).replaceAll('%3A', ':')}`);
     readAddress();
+    if (!$('#range').hidden) fillRange();
     load();
   }
 
-  // As a box for a date and time wants it.
-  const local = (seconds) => new Date((seconds - new Date(seconds * 1000).getTimezoneOffset() * 60) * 1000).toISOString().slice(0, 19);
+  // A time as it's typed, in seconds: `now`, `now-90m`, or a day, a time of day or both. No day is today. Null if it's none of those.
+  function parseTime(text) {
+    text = text.trim().toLowerCase();
+    const now = Date.now() / 1000, ago = text.match(/^now(?:\s*-\s*(\d+)\s*([smhdw]))?$/);
+    if (ago) return now - (ago[1] ?? 0) * ({ s: 1, m: 60, h: 3600, d: 86400, w: 604800 }[ago[2]] ?? 0);
+    const [, year, month, day, name, nameDay, nameYear, rest] = text.match(/^(?:(\d{4})-(\d\d?)-(\d\d?)|([a-z]{3})[a-z]* (\d\d?)(?:,? (\d{4}))?)?(?:^|,? +|t|$)(.*)$/) ?? [];
+    if (rest == null) return null;
+    const time = rest.match(/^(\d\d?)(?::(\d\d))?(?::(\d\d))? ?([ap]m)?$/), dated = year ?? name;
+    if (rest ? !time || !(time[2] || time[4]) : !dated) return null;
+    let [hour, minute, second] = time ? [+time[1], +(time[2] ?? 0), +(time[3] ?? 0)] : [0, 0, 0];
+    if (time?.[4] ? hour < 1 || hour > 12 : hour > 23) return null;
+    if (time?.[4]) hour = hour % 12 + (time[4] === 'pm' ? 12 : 0);
+    const at = new Date(), m = year ? month - 1 : name ? MONTHS.indexOf(name) : at.getMonth(), d = +(day ?? nameDay ?? at.getDate());
+    const made = new Date(+(year ?? nameYear ?? at.getFullYear()), m, d, hour, minute, second);
+    return minute > 59 || second > 59 || made.getMonth() !== m || made.getDate() !== d ? null : made / 1000;
+  }
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  // The same way round: what it says can be typed.
+  const typed = (at) => say(at, { ...DAY, ...(new Date(at * 1000).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }), ...(at % 60 ? SECOND : MINUTE) });
+
+  // Up to now, it goes on with the time.
+  function askRange(from, to) {
+    const now = Date.now() / 1000;
+    if (to < now - 1) ask({ from: written(from), to: written(to) });
+    else ask({ from: written(from), to: '' });
+  }
+
+  let month, firstDay = null;
+  function showDays() {
+    const { from, to } = rangeShown(), today = new Date().toDateString();
+    $('#month b').textContent = month.toLocaleString('en', { month: 'long', year: 'numeric' });
+    const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+    $('#days').replaceChildren(...['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => make('span', d)), ...Array.from({ length: days }, (_, i) => {
+      const start = new Date(month.getFullYear(), month.getMonth(), i + 1), end = new Date(month.getFullYear(), month.getMonth(), i + 2);
+      const button = make('button', i + 1, { type: 'button', 'aria-label': start.toDateString(), 'aria-pressed': start / 1000 < to && end / 1000 > from });
+      if (i === 0) button.style.gridColumnStart = start.getDay() + 1;
+      if (start.toDateString() === today) button.className = 'now';
+      button.disabled = start > Date.now();
+      // One day, and then all from it to the next one that's clicked.
+      button.addEventListener('click', () => {
+        const other = firstDay ?? start;
+        firstDay = firstDay ? null : start;
+        const last = new Date(Math.max(other, start));
+        askRange(Math.min(other, start) / 1000, new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1) / 1000);
+      });
+      return button;
+    }));
+  }
+  const rangeShown = () => {
+    const now = Date.now() / 1000, at = (name) => asked.has(name) ? Date.parse(asked.get(name)) / 1000 : null;
+    return { from: at('from') ?? now - asked.get('seconds'), to: at('to') ?? now };
+  };
+  function fillRange() {
+    const { from, to } = rangeShown(), range = $('#range'), seconds = +asked.get('seconds');
+    range.from.value = seconds ? `now-${seconds % 86400 === 0 ? `${seconds / 86400}d` : seconds % 3600 === 0 ? `${seconds / 3600}h` : seconds % 60 === 0 ? `${seconds / 60}m` : `${seconds}s`}` : typed(from);
+    range.to.value = asked.has('to') ? typed(to) : 'now';
+    for (const input of [range.from, range.to]) input.removeAttribute('aria-invalid');
+    showDays();
+  }
+  function openRange(open) {
+    $('#range').hidden = !open;
+    $('#own').setAttribute('aria-expanded', open);
+    firstDay = null;
+    if (!open) return;
+    month = new Date(rangeShown().to * 1000);
+    month = new Date(month.getFullYear(), month.getMonth());
+    fillRange();
+    $('#range').from.select();
+  }
+
+  // The same times on another dashboard, but not the filters, which are this one's.
+  const times = () => new URLSearchParams([...asked].filter(([name]) => !name.startsWith('where.')));
 
   function showSpan() {
     const at = (name) => asked.has(name) ? Date.parse(asked.get(name)) / 1000 : null, from = at('from'), to = at('to');
-    for (const button of document.querySelectorAll('#spans button')) button.setAttribute('aria-pressed', button.value ? button.value === asked.get('seconds') : from != null);
+    const seconds = asked.get('seconds'), usual = Object.values(SPANS).includes(+seconds);
+    for (const button of document.querySelectorAll('#spans button')) button.setAttribute('aria-pressed', button.value ? button.value === seconds : !usual);
+    linkProjects();
     const how = { ...DAY, ...MINUTE };
-    $('#own').textContent = from == null ? 'From – to' : `${say(from, how)} – ${to == null ? 'now' : say(to, dayOf(from) === dayOf(to) ? MINUTE : how)}`;
-    const range = $('#range');
-    if (!range.contains(document.activeElement)) {
-      range.from.value = local(from ?? data?.start ?? Date.now() / 1000 - 3600);
-      range.to.value = to == null ? '' : local(to);
-    }
+    $('#own').textContent = usual ? 'From – to' : `${from == null ? say(Date.now() / 1000 - seconds, how) : say(from, how)} – ${to == null ? 'now' : say(to, dayOf(from) === dayOf(to) ? MINUTE : how)}`;
     return { from, to };
   }
 
@@ -325,27 +410,37 @@
     const projects = await (await fetch('/projects')).json(), names = projects.map(([name]) => name);
     const here = location.pathname.replaceAll('/', '');
     project = names.includes(here) ? here : names[0];
-    const select = make('select', '', { 'aria-label': 'Project' }, ...projects.map(([name, title]) => make('option', title, { value: name })));
-    select.value = project;
-    select.addEventListener('change', () => location.href = `/${select.value}`);
-    $('h1').append(projects.length > 1 ? select : projects[0][1]);
+    if (projects.length > 1) {
+      $('h1').remove();
+      $('#projects').append(...projects.map(([name, title]) => make('a', title, name === project ? { 'aria-current': 'page' } : {})));
+      linkProjects = () => projects.forEach(([name], i) => $('#projects').children[i].href = `/${name}#${times()}`);
+    } else {
+      $('#projects').remove();
+      $('h1').textContent = projects[0][1];
+    }
     for (const [name, seconds] of Object.entries(SPANS)) {
       const button = make('button', name, { value: seconds });
-      button.addEventListener('click', () => { $('#range').hidden = true; ask({ seconds: String(seconds) }); });
+      button.addEventListener('click', () => { openRange(false); ask({ seconds: String(seconds) }); });
       $('#spans').append(button);
     }
     const own = make('button', '', { id: 'own' }), range = $('#range');
-    own.addEventListener('click', () => {
-      range.hidden = !range.hidden;
-      showSpan();
-    });
+    own.addEventListener('click', () => openRange(range.hidden));
     range.addEventListener('submit', (event) => {
       event.preventDefault();
-      const at = (input) => input.value && written(new Date(input.value) / 1000);
-      ask({ from: at(range.from), to: at(range.to) });
+      const [from, to] = [range.from, range.to].map((input) => parseTime(input.value)), now = Date.now() / 1000;
+      const wrong = [from == null || from >= Math.min(to ?? now, now), to == null];
+      [range.from, range.to].forEach((input, i) => wrong[i] ? input.setAttribute('aria-invalid', true) : input.removeAttribute('aria-invalid'));
+      if (wrong.some(Boolean)) return;
+      const last = range.from.value.includes('now') && to >= now - 1 ? Math.round(to - from) : 0;
+      if (last >= 60) ask({ seconds: String(last) }); else askRange(from, to);
+      openRange(false);
     });
+    $('#month').firstChild.addEventListener('click', () => { month.setMonth(month.getMonth() - 1); showDays(); });
+    $('#month').lastChild.addEventListener('click', () => { month.setMonth(month.getMonth() + 1); showDays(); });
+    addEventListener('pointerdown', (event) => { if (!range.hidden && !$('#when').contains(event.target)) openRange(false); });
+    addEventListener('keydown', (event) => { if (event.key === 'Escape' && !range.hidden) { openRange(false); own.focus(); } });
     $('#spans').append(own);
-    addEventListener('popstate', () => { readAddress(); load(); });
+    addEventListener('popstate', () => { readAddress(); if (!range.hidden) fillRange(); load(); });
     load();
   }
   addEventListener('resize', () => data && drawn.forEach(draw));

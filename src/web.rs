@@ -14,8 +14,6 @@ use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 const PAGE: &str = include_str!("page.html");
-/// The ranges of time to choose from, in seconds. The page has the same.
-const SPANS: [i64; 6] = [600, 3600, 21600, 86400, 604_800, 2_592_000];
 /// How many points a line has at most.
 const POINTS: i64 = 360;
 /// How many answers are kept, so that many who look at once cost no more than one.
@@ -159,7 +157,7 @@ impl Range {
     fn of(self, until: Option<i64>, now: Time, keep: i64) -> Result<(Time, Time), String> {
         let from = match (self, until) {
             (Range::Last(_), Some(_)) => return Err("a `to` needs a `from`".into()),
-            (Range::Last(seconds), None) => now - seconds * SECOND,
+            (Range::Last(seconds), None) => now - seconds.min(keep * 86400) * SECOND,
             (Range::Since(from), _) => from.saturating_mul(SECOND).max(now - keep * 86400 * SECOND),
         };
         let to = until.map_or(now, |to| to.saturating_mul(SECOND).min(now));
@@ -173,7 +171,7 @@ fn data(peek: &Peek, store: &Sqlite, answers: &Answers, name: &str, project: &Pr
     let whole = |value: &str| value.parse::<i64>().map_err(|_| format!("`{value}` isn't a time in whole seconds since 1970"));
     for (key, value) in parameters(asked) {
         if key == "seconds" {
-            range = value.parse().ok().filter(|s| SPANS.contains(s)).map(Range::Last).ok_or(format!("`seconds` is one of {SPANS:?}, or there's a `from`"))?;
+            range = value.parse().ok().filter(|s| *s >= 60).map(Range::Last).ok_or("`seconds` is a whole number, from 60")?;
         } else if key == "from" {
             range = Range::Since(whole(&value)?);
         } else if key == "to" {
@@ -305,6 +303,7 @@ mod tests {
         let (day, s) = (86400, SECOND);
         let of = |range: Range, until| range.of(until, 100 * day * s, 30).ok().map(|(from, to)| (from / s, to / s));
         assert_eq!(of(Range::Last(600), None), Some((100 * day - 600, 100 * day)));
+        assert_eq!(of(Range::Last(i64::MAX), None), of(Range::Since(0), None));
         assert_eq!(of(Range::Since(90 * day), None), Some((90 * day, 100 * day)));
         assert_eq!(of(Range::Since(90 * day), Some(91 * day)), Some((90 * day, 91 * day)));
         assert_eq!(of(Range::Since(0), Some(i64::MAX)), Some((70 * day, 100 * day)));
