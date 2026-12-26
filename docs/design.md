@@ -9,7 +9,7 @@ A sane Grafana and Prometheus for small projects.
 - **Five types of chart:** line, stacked area, bar, table and single number. One range of time and one set of filters for the whole page. No second axis, custom colors, positions, or ranges of a single chart. Layout is automatic.
 - **Whoever needs more** makes a page of their own, outside peek.
 - **Events are the base,** each with any fields, kept in a database. Fields are columns or as good as: a new field, or one with many values, may never multiply the cost or take anything down.
-- **Two ways in:** reading a program's `/metrics`, and events sent over HTTP with a token for each project.
+- **Two ways in:** reading a program's `/metrics`, or a file written the same way, and events sent over HTTP with a token for each project.
 - **SQLite first.** What a chart asks for doesn't depend on the database, so ClickHouse can come next to it, held to the same tests: the same events in, the same numbers out.
 - **Light:** about 10 MB of memory.
 - **The page only reads.** It's on the internet, next to things that aren't, so there's no login and nothing it can change.

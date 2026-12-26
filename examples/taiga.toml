@@ -1,0 +1,53 @@
+# The server of a game, https://github.com/thetazero/taiga, from its /metrics.
+title = "taiga server"
+
+[[read]]
+name = "taigaserver"
+url = "https://taigaserver.losha.dev/metrics"
+
+[[chart]]
+title = "Players"
+type = "line"
+show = "max taiga_players"
+
+[[chart]]
+title = "How long ticks take"
+type = "line"
+unit = "seconds"
+log = true
+limit = { "Time for one" = 0.016667 }
+show = { "Half are under" = "p50 taiga_tick_seconds", "99% are under" = "p99 taiga_tick_seconds", "Longest" = "max taiga_tick_seconds" }
+
+[[chart]]
+title = "Late ticks"
+type = "line"
+unit = "percent"
+show = "sum taiga_late_ticks_total / sum taiga_tick_seconds_count"
+
+[[chart]]
+# Two small parts are left out, the weather and what moves, as a chart shows 8 things at most.
+title = "Where a tick's time goes"
+type = "area"
+unit = "seconds"
+
+[chart.show]
+"Animals" = "sum taiga_tick_animals_seconds_total / sum taiga_tick_seconds_count"
+"Loading land" = "sum taiga_tick_streaming_seconds_total / sum taiga_tick_seconds_count"
+"Telling players" = "sum taiga_tick_telling_seconds_total / sum taiga_tick_seconds_count"
+"Heat and crops" = "sum taiga_tick_heat_seconds_total / sum taiga_tick_seconds_count"
+"Water" = "sum taiga_tick_water_seconds_total / sum taiga_tick_seconds_count"
+"Saving" = "sum taiga_tick_saving_seconds_total / sum taiga_tick_seconds_count"
+"Things" = "sum taiga_tick_things_seconds_total / sum taiga_tick_seconds_count"
+"Hands and trees" = "sum taiga_tick_hands_seconds_total / sum taiga_tick_seconds_count"
+
+[[chart]]
+title = "Memory"
+type = "line"
+unit = "bytes"
+limit = { "Most it may use" = 2831155200 }
+show = "max process_resident_memory_bytes"
+
+[[chart]]
+title = "Chunks waiting"
+type = "line"
+show = "max taiga_chunks_waiting"

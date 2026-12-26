@@ -1,0 +1,55 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+  # On main, it's published once it has run.
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/thetazero/peek
+    steps:
+      - uses: actions/checkout@v5
+      - run: >
+          docker build -t $IMAGE:latest -t $IMAGE:${{ github.sha }}
+          --label org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          --label org.opencontainers.image.revision=${{ github.sha }} .
+      - name: It runs with nothing but its folders, and stays small
+        run: |
+          docker run --rm -v "$PWD/examples:/dashboards:ro" $IMAGE check /dashboards
+          docker run -d --name peek --read-only --cap-drop ALL --memory 20m --memory-swap 20m -p 8090:8090 \
+            -e SHOP_TOKEN=made-up -v "$PWD/examples:/dashboards:ro" -v peek:/data $IMAGE
+          curl -fsS --retry 10 --retry-delay 1 --retry-all-errors localhost:8090/healthz
+          for i in $(seq 200); do
+            jq -nc '[range(500) | {path: "/\(. * 7 % 90)", user: "u\(.)", os: "mac", country: "DE", took: (. / 1000), status: 200}]'
+          done > events
+          while read -r events; do
+            curl -fsS -o /dev/null -H 'Authorization: Bearer made-up' -d "$events" localhost:8090/shop/events
+          done < events
+          curl -fsS 'localhost:8090/shop/data?seconds=600' | jq -e '.charts[0].lines[0][1][0] == 100000 and all(.charts[]; has("wrong") | not)'
+          docker stats --no-stream peek
+          [ "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' peek)" = 'true 0' ] || { docker logs peek; exit 1; }
+      - if: github.ref == 'refs/heads/main'
+        run: |
+          echo '${{ github.token }}' | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          docker push $IMAGE:${{ github.sha }}
+          docker push $IMAGE:latest
