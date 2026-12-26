@@ -147,26 +147,52 @@ fn parameters(text: &str) -> Vec<(String, String)> {
     text.split('&').filter_map(|pair| pair.split_once('=')).map(|(a, b)| (plain(a), plain(b))).collect()
 }
 
+/// What time is asked for, in seconds.
+#[derive(Clone, Copy, Debug)]
+enum Range {
+    Last(i64),
+    Since(i64),
+}
+
+impl Range {
+    /// From when to when, of what's kept. It's until now, unless it ends before.
+    fn of(self, until: Option<i64>, now: Time, keep: i64) -> Result<(Time, Time), String> {
+        let from = match (self, until) {
+            (Range::Last(_), Some(_)) => return Err("a `to` needs a `from`".into()),
+            (Range::Last(seconds), None) => now - seconds * SECOND,
+            (Range::Since(from), _) => from.saturating_mul(SECOND).max(now - keep * 86400 * SECOND),
+        };
+        let to = until.map_or(now, |to| to.saturating_mul(SECOND).min(now));
+        if from < to { Ok((from, to)) } else { Err("There's nothing from that time: it's too long ago, yet to come, or ends before it starts".into()) }
+    }
+}
+
 fn data(peek: &Peek, store: &Sqlite, answers: &Answers, name: &str, project: &Project, asked: &str) -> Result<Arc<str>, String> {
-    let (mut span, mut only) = (3600, Vec::new());
+    let (mut range, mut only) = (Range::Last(3600), Vec::new());
+    let mut until = None;
+    let whole = |value: &str| value.parse::<i64>().map_err(|_| format!("`{value}` isn't a time in whole seconds since 1970"));
     for (key, value) in parameters(asked) {
         if key == "seconds" {
-            span = value.parse().ok().filter(|s| SPANS.contains(s)).ok_or(format!("`seconds` is one of {SPANS:?}"))?;
+            range = value.parse().ok().filter(|s| SPANS.contains(s)).map(Range::Last).ok_or(format!("`seconds` is one of {SPANS:?}, or there's a `from`"))?;
+        } else if key == "from" {
+            range = Range::Since(whole(&value)?);
+        } else if key == "to" {
+            until = Some(whole(&value)?);
         } else if let Some(field) = key.strip_prefix("where.").filter(|f| project.filters.iter().any(|p| p == f)) {
             only.push(Where { field: field.into(), is: Is::Equal, value });
         } else {
             return Err(format!("there's no filter `{key}`"));
         }
     }
-    let key = format!("{name} {span} {only:?}");
+    let key = format!("{name} {range:?} {until:?} {only:?}");
     let lock = || answers.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((until, body)) = lock().get(&key) && *until > Instant::now() {
         return Ok(body.clone());
     }
-    let to = now();
-    let step = (span / POINTS).max(project.least().into()) * SECOND;
+    let (from, to) = range.of(until, now(), project.keep.into())?;
+    let step = ((to - from) / SECOND / POINTS).max(project.least().into()) * SECOND;
     // Whole steps, so that points stay what they are as time goes on.
-    let from = (to - span * SECOND) / step * step;
+    let from = from / step * step;
     let charts: Vec<_> = project.charts.iter().map(|chart| drawn(store, name, project, chart, &only, from, to, step)).collect();
     let mut filters = Vec::new();
     for field in &project.filters {
@@ -271,6 +297,19 @@ mod tests {
         assert_eq!((got.len(), got[0].len(), got[1].len()), (2, 4, 1));
         for wrong in ["", "3", "[1]", r#"{"a b": 1}"#, r#"{"a": {"b": 1}}"#, r#"{"": 1}"#] {
             assert!(events(wrong.as_bytes()).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_range_is_of_what_is_kept_and_has_been() {
+        let (day, s) = (86400, SECOND);
+        let of = |range: Range, until| range.of(until, 100 * day * s, 30).ok().map(|(from, to)| (from / s, to / s));
+        assert_eq!(of(Range::Last(600), None), Some((100 * day - 600, 100 * day)));
+        assert_eq!(of(Range::Since(90 * day), None), Some((90 * day, 100 * day)));
+        assert_eq!(of(Range::Since(90 * day), Some(91 * day)), Some((90 * day, 91 * day)));
+        assert_eq!(of(Range::Since(0), Some(i64::MAX)), Some((70 * day, 100 * day)));
+        for (range, until) in [(Range::Since(91 * day), Some(90 * day)), (Range::Since(101 * day), None), (Range::Since(1), Some(2)), (Range::Last(600), Some(99 * day))] {
+            assert_eq!(of(range, until), None, "{range:?} {until:?}");
         }
     }
 

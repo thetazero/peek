@@ -142,7 +142,7 @@ impl Column<'_> {
             ValueRef::Integer(n) => Value::Number(n as f64),
             ValueRef::Real(n) => Value::Number(n),
             ValueRef::Text(t) => Value::Text(String::from_utf8_lossy(t).into_owned()),
-            ValueRef::Blob(b) => Value::Sizes(b.chunks_exact(8).map(|c| (float(&c[..4]), float(&c[4..]))).collect()),
+            ValueRef::Blob(b) => Value::Sizes(b.as_chunks::<8>().0.iter().map(|c| (float(&c[..4]), float(&c[4..]))).collect()),
             ValueRef::Null => Value::Sizes(Vec::new()),
         };
         Ok(true)

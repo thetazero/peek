@@ -14,6 +14,8 @@ Then open http://localhost:8090. Or as a container, with dashboards in `/dashboa
 
     docker run -p 8090:8090 -v ./dashboards:/dashboards:ro -v peek:/data ghcr.io/thetazero/peek
 
+A page shows the last hour, day and so on, or any range: from one time to another, or to now. Drag across a chart to zoom in, and go back to undo it. What's shown is in the address, so it can be sent to someone.
+
 Files are read when it starts. `peek check FOLDER` says what's wrong with them, for CI.
 
 There's no login, and nothing on the page can be changed. Whoever can open it sees every dashboard.

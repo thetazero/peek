@@ -12,10 +12,13 @@
   h1 select { font-weight: inherit; font-size: inherit; }
   #now { color: var(--dim); margin-right: auto; }
   #now.bad { color: #ff9f9f; }
-  button, select { padding: 6px 12px; border: 0; border-radius: 6px; background: var(--card); color: var(--dim); font: inherit; cursor: pointer; }
+  button, select, input { padding: 6px 12px; border: 0; border-radius: 6px; background: var(--card); color: var(--dim); font: inherit; cursor: pointer; }
   h1 select { color: var(--ink); }
   button[aria-pressed=true] { background: var(--grid); color: var(--ink); }
-  button:focus-visible, select:focus-visible { outline: 2px solid #338ced; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #338ced; }
+  #range { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 8px; width: 100%; color: var(--dim); }
+  #range[hidden] { display: none; }
+  #range input { color: var(--ink); }
   #filters { display: flex; flex-wrap: wrap; gap: 8px; }
   main { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr)); gap: 16px; }
   section { background: var(--card); border-radius: 8px; padding: 14px 16px 8px; min-width: 0; }
@@ -24,7 +27,7 @@
   .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; min-height: 20px; color: var(--dim); font-size: 12px; }
   .key::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; background: var(--color); }
   .limit::before { content: ""; display: inline-block; width: 16px; margin-right: 5px; border-top: 2px dashed var(--dim); vertical-align: middle; }
-  svg { display: block; width: 100%; height: 200px; }
+  svg { cursor: crosshair; display: block; width: 100%; height: 200px; }
   svg text { fill: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
   .numbers { display: flex; flex-wrap: wrap; gap: 12px 40px; padding: 16px 0; }
   .numbers b { display: block; font-size: 32px; font-weight: 600; line-height: 1.2; }
@@ -49,6 +52,12 @@
   <p id="now"></p>
   <div id="filters"></div>
   <div id="spans"></div>
+  <form id="range" hidden>
+    <label>From <input type="datetime-local" step="1" name="from" required></label>
+    <label>to <input type="datetime-local" step="1" name="to"></label>
+    <span>(now, if left empty)</span>
+    <button>Show</button>
+  </form>
 </header>
 <main></main>
 <div id="tip" hidden></div>
@@ -57,9 +66,17 @@
   const SPANS = { '10 min': 600, '1 hour': 3600, '6 hours': 21600, '1 day': 86400, '1 week': 604800, '1 month': 2592000 };
   const H = 200, LEFT = 58, RIGHT = 10, TOP = 12, BOTTOM = 22;
   const $ = (what) => document.querySelector(what), tip = $('#tip');
-  const asked = new URLSearchParams(location.hash.slice(1));
-  let project, data, timer, pointed = null, drawn = [];
-  if (!Object.values(SPANS).includes(+asked.get('seconds'))) asked.set('seconds', 3600);
+  let asked, project, data, timer, answered, pointed = null, dragged = null, drawn = [];
+
+  // What's asked is in the address, so that it can be sent to someone, and Back undoes it. Times are in UTC there.
+  function readAddress() {
+    asked = new URLSearchParams(location.hash.slice(1));
+    for (const name of ['from', 'to']) if (asked.has(name) && isNaN(Date.parse(asked.get(name)))) asked.delete(name);
+    if (asked.has('from')) return asked.delete('seconds');
+    asked.delete('to');
+    if (!Object.values(SPANS).includes(+asked.get('seconds'))) asked.set('seconds', 3600);
+  }
+  const written = (seconds) => new Date(Math.round(seconds) * 1000).toISOString().replace('.000', '');
 
   const make = (tag, text = '', attributes = {}, ...inside) => {
     const made = document.createElement(tag);
@@ -81,8 +98,14 @@
     bytes: (v) => v === 0 ? '0' : scaled(v, [[2 ** 30, ' GB'], [2 ** 20, ' MB'], [1024, ' KB'], [1, ' B']]),
     percent: (v) => `${digits(v * 100)}%`,
   };
-  const clock = (at, exact) => new Date(at * 1000).toLocaleString('en', {
-    ...(data.end - data.start > 90000 && { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit', ...(exact && { second: '2-digit' }) });
+  const DAY = { month: 'short', day: 'numeric' }, HOUR = { hour: 'numeric' }, MINUTE = { ...HOUR, minute: '2-digit' }, SECOND = { ...MINUTE, second: '2-digit' };
+  const say = (at, how) => new Date(at * 1000).toLocaleString('en', how);
+  const dayOf = (at) => new Date(at * 1000).toDateString();
+  // No longer than there's room for, along the bottom.
+  const clock = (at) => {
+    const long = data.end - data.start;
+    return say(at, long > 3 * 86400 ? DAY : long > 90000 ? { ...DAY, ...HOUR } : long > 600 ? MINUTE : SECOND);
+  };
   const nameOf = (line) => line[0] ?? 'Others', colorOf = (line, i) => line[0] == null ? 'var(--rest)' : COLORS[i];
   const timeOf = (i) => Math.min(data.start + (i + 1) * data.step, data.end);
 
@@ -154,6 +177,10 @@
     });
     if (!all.length) out += `<text x="${(W + LEFT) / 2}" y="${H / 2 - 20}" text-anchor="middle">No data</text>`;
     if (pointed != null) out += `<line x1="${x(pointed)}" x2="${x(pointed)}" y1="${TOP}" y2="${H - BOTTOM}" stroke="var(--ink)" opacity=".6"/>`;
+    if (dragged && pointed != null) {
+      const [a, b] = [x(dragged.at), x(pointed)].sort((a, b) => a - b);
+      out += `<rect x="${a}" y="${TOP}" width="${b - a}" height="${H - TOP - BOTTOM}" fill="var(--ink)" opacity=".15"/>`;
+    }
     svg.innerHTML = out;
   }
 
@@ -169,10 +196,32 @@
       make('div', '', {}, make('span', nameOf(line), { class: 'key', style: `--color: ${colorOf(line, n)}` }), make('b', SHOW[chart.unit](line[1][pointed]))));
     // As they lie on top of each other.
     if (chart.type === 'area') rows.reverse();
-    tip.replaceChildren(make('span', clock(timeOf(pointed), true)), ...(rows.length ? rows : [make('div', 'No data')]));
+    tip.replaceChildren(make('span', say(timeOf(pointed), dayOf(data.start) === dayOf(Date.now() / 1000) ? SECOND : { ...DAY, ...SECOND })), ...(rows.length ? rows : [make('div', 'No data')]));
     tip.hidden = false;
     tip.style.left = `${Math.min(event.clientX + 14, innerWidth - tip.offsetWidth - 8)}px`;
     tip.style.top = `${Math.min(event.clientY + 14, innerHeight - tip.offsetHeight - 8)}px`;
+  }
+
+  // Drag over a stretch of time to see only that.
+  function hold(event) {
+    if (event.pointerType !== 'mouse' || event.button) return;
+    point(event);
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragged = { at: pointed, x: event.clientX };
+    event.preventDefault();
+  }
+
+  function release(event) {
+    if (!dragged) return;
+    const far = Math.abs(event.clientX - dragged.x) > 5, [a, b] = [dragged.at, pointed].sort((a, b) => a - b);
+    dragged = null;
+    if (far && a < b) ask({ from: written(timeOf(a)), to: written(timeOf(b)) }); else drawn.forEach(draw);
+  }
+
+  function leave() {
+    pointed = dragged = null;
+    tip.hidden = true;
+    drawn.forEach(draw);
   }
 
   const shown = (chart, v, i = 0) => v == null ? '–' : SHOW[chart.units[i]](v);
@@ -200,7 +249,10 @@
       svg.setAttribute('role', 'img');
       svg.setAttribute('aria-label', chart.title);
       svg.addEventListener('pointermove', point);
-      svg.addEventListener('pointerleave', () => { pointed = null; tip.hidden = true; drawn.forEach(draw); });
+      svg.addEventListener('pointerdown', hold);
+      svg.addEventListener('pointerup', release);
+      svg.addEventListener('pointercancel', leave);
+      svg.addEventListener('pointerleave', leave);
       section.append(make('div', '', { class: 'legend' }, ...(chart.lines.length > 1 || chart.lines[0]?.[0] !== chart.title
         ? chart.lines.map((l, i) => make('span', nameOf(l), { class: 'key', style: `--color: ${colorOf(l, i)}` })) : []),
         ...(chart.limit ? [make('span', `${chart.limit[0]}: ${SHOW[chart.unit](chart.limit[1])}`, { class: 'limit' })] : [])), svg);
@@ -210,37 +262,62 @@
     drawn.forEach(draw);
     document.title = data.title;
     $('#now').className = data.silent.length ? 'bad' : '';
-    $('#now').textContent = data.silent.length ? `⚠ No answer from ${data.silent.join(', ')}` : `As of ${new Date(data.end * 1000).toLocaleTimeString('en')}`;
+    $('#now').textContent = data.silent.length ? `⚠ No answer from ${data.silent.join(', ')}` : asked.has('to') ? '' : `As of ${say(data.end, SECOND)}`;
     if (!document.activeElement?.closest('#filters')) $('#filters').replaceChildren(...data.filters.map(([field, values]) => {
       const now = asked.get(`where.${field}`) ?? '';
       const select = make('select', '', { 'aria-label': field }, make('option', `Any ${field}`, { value: '' }), ...[...new Set([...values, ...(now ? [now] : [])])].map((v) => make('option', v, { value: v })));
       select.value = now;
-      select.addEventListener('change', () => { select.blur(); ask(`where.${field}`, select.value); });
+      select.addEventListener('change', () => { select.blur(); ask({ [`where.${field}`]: select.value }); });
       return select;
     }));
   }
 
-  // What's asked is in the address, so that it can be sent to someone.
-  function ask(name, value) {
-    if (value === '') asked.delete(name); else asked.set(name, value);
-    history.replaceState(null, '', `#${asked}`);
+  function ask(what) {
+    if (what.seconds) what = { from: '', to: '', ...what };
+    for (const [name, value] of Object.entries(what)) if (value === '') asked.delete(name); else asked.set(name, value);
+    history.pushState(null, '', `#${String(asked).replaceAll('%3A', ':')}`);
+    readAddress();
     load();
+  }
+
+  // As a box for a date and time wants it.
+  const local = (seconds) => new Date((seconds - new Date(seconds * 1000).getTimezoneOffset() * 60) * 1000).toISOString().slice(0, 19);
+
+  function showSpan() {
+    const at = (name) => asked.has(name) ? Date.parse(asked.get(name)) / 1000 : null, from = at('from'), to = at('to');
+    for (const button of document.querySelectorAll('#spans button')) button.setAttribute('aria-pressed', button.value ? button.value === asked.get('seconds') : from != null);
+    const how = { ...DAY, ...MINUTE };
+    $('#own').textContent = from == null ? 'From – to' : `${say(from, how)} – ${to == null ? 'now' : say(to, dayOf(from) === dayOf(to) ? MINUTE : how)}`;
+    const range = $('#range');
+    if (!range.contains(document.activeElement)) {
+      range.from.value = local(from ?? data?.start ?? Date.now() / 1000 - 3600);
+      range.to.value = to == null ? '' : local(to);
+    }
+    return { from, to };
   }
 
   async function load() {
     clearTimeout(timer);
-    for (const button of document.querySelectorAll('#spans button')) button.setAttribute('aria-pressed', button.value === asked.get('seconds'));
-    const wanted = String(asked);
+    const { from, to } = showSpan(), wanted = String(asked), query = new URLSearchParams(asked);
+    if (from != null) query.set('from', Math.floor(from));
+    if (to != null) query.set('to', Math.ceil(to));
     let wrong;
     try {
-      const answer = await fetch(`/${project}/data?${wanted}`), text = await answer.text();
+      const answer = await fetch(`/${project}/data?${query}`), text = await answer.text();
       if (wanted !== String(asked)) return;
-      if (answer.ok) { data = JSON.parse(text); if (pointed == null) show(); } else wrong = text;
+      if (!answer.ok) wrong = text;
+      // While something is pointed at, it stays, unless something else was asked for.
+      else if (pointed == null || answered !== wanted) {
+        [data, answered, pointed, dragged, tip.hidden] = [JSON.parse(text), wanted, null, null, true];
+        show();
+      }
     } catch {
       wrong = 'peek doesn\'t answer';
     }
     if (wrong) { $('#now').className = 'bad'; $('#now').textContent = `⚠ ${wrong}`; }
     clearTimeout(timer);
+    // What's over stays as it is.
+    if (!wrong && to != null && to * 1000 < Date.now() - 60000) return;
     timer = setTimeout(load, Math.min(60, Math.max(5, data?.step ?? 5)) * 1000);
   }
 
@@ -254,12 +331,25 @@
     $('h1').append(projects.length > 1 ? select : projects[0][1]);
     for (const [name, seconds] of Object.entries(SPANS)) {
       const button = make('button', name, { value: seconds });
-      button.addEventListener('click', () => ask('seconds', String(seconds)));
+      button.addEventListener('click', () => { $('#range').hidden = true; ask({ seconds: String(seconds) }); });
       $('#spans').append(button);
     }
+    const own = make('button', '', { id: 'own' }), range = $('#range');
+    own.addEventListener('click', () => {
+      range.hidden = !range.hidden;
+      showSpan();
+    });
+    range.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const at = (input) => input.value && written(new Date(input.value) / 1000);
+      ask({ from: at(range.from), to: at(range.to) });
+    });
+    $('#spans').append(own);
+    addEventListener('popstate', () => { readAddress(); load(); });
     load();
   }
   addEventListener('resize', () => data && drawn.forEach(draw));
+  readAddress();
   start();
 </script>
 </html>
