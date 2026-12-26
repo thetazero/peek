@@ -7,33 +7,49 @@ filters = ["os", "country"]
 [[chart]]
 title = "In all"
 type = "number"
-unit = { "Slowest 1%" = "seconds" }
-show = { "Requests" = "count", "People" = "distinct user", "Slowest 1%" = "p99 took" }
+values = [
+  { name = "Requests", agg = "count" },
+  { name = "People", agg = "distinct", field = "user" },
+  { name = "p99", agg = "p99", field = "took", unit = "seconds" },
+]
 
 [[chart]]
 title = "Requests"
 type = "area"
-show = "top 5 count by path"
+value = { agg = "count" }
+by = "path"
+top = 5
 
 [[chart]]
-title = "How long they take"
+title = "Latency"
 type = "line"
 unit = "seconds"
-log = true
-show = { "Half are under" = "p50 took", "99% are under" = "p99 took" }
+scale = "log"
+limit = 1
+values = [
+  { name = "p50", agg = "p50", field = "took" },
+  { name = "p99", agg = "p99", field = "took" },
+]
 
 [[chart]]
-title = "Failed"
+title = "Errors"
 type = "line"
 unit = "percent"
-show = "count where status > 499 / count"
+value = { agg = "count", where = { status = { gt = 499 } } }
+per = { agg = "count" }
 
 [[chart]]
 title = "Countries"
 type = "bar"
-show = "top 8 distinct user by country"
+value = { agg = "distinct", field = "user" }
+by = "country"
+top = 8
 
 [[chart]]
 title = "Paths"
 type = "table"
-show = { "Requests" = "count by path", "People" = "distinct user by path" }
+values = [
+  { name = "Requests", agg = "count" },
+  { name = "People", agg = "distinct", field = "user" },
+]
+by = "path"

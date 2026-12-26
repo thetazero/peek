@@ -38,39 +38,60 @@ every = 5                               # seconds
 [[chart]]
 title = "Requests"
 type = "area"
-show = "top 5 count by path"
+value = { agg = "count" }
+by = "path"
+top = 5
 
 [[chart]]
-title = "How long they take"
+title = "Latency"
 type = "line"
 unit = "seconds"
-log = true
-limit = { "Too long" = 1 }
-show = { "Half are under" = "p50 took", "99% are under" = "p99 took" }
+scale = "log"
+limit = 1
+values = [
+  { name = "p50", agg = "p50", field = "took" },
+  { name = "p99", agg = "p99", field = "took" },
+]
+
+[[chart]]
+title = "Errors"
+type = "line"
+unit = "percent"
+value = { agg = "count", where = { status = { gt = 499 } } }
+per = { agg = "count" }
 ```
 
-- **`type`** is `line`, `area` (stacked), `bar`, `table` or `number`. The page lays them out itself.
-- **`unit`** is `plain`, `seconds`, `bytes` or `percent`. Tables and numbers can have one for each thing: `unit = { "Slowest 1%" = "seconds" }`.
-- **`show`** is one thing, or up to 8 with a name each.
+It's all plain TOML: there's no language for queries, so any program can read or write one.
 
-What to show is one of these, of a field:
+A chart has:
 
 | | |
 |---|---|
-| `count` | how many events there were |
-| `sum took`, `average took`, `max took` | |
-| `p99 took` | what 99% are under, to about 2% |
-| `latest players` | the last value |
-| `distinct user` | how many different ones, about |
-| `count where status > 499 / count` | one divided by another |
+| `type` | `line`, `area` (stacked), `bar`, `table` or `number` |
+| `value` or `values` | one thing to show, or up to 8, each with a `name` |
+| `per` | what each value is divided by |
+| `by` | a field: one line or row for each of its values |
+| `top` | the largest so many of those; a line or area adds up the others |
+| `where` | what all of the chart is narrowed down to |
+| `unit` | `plain`, `seconds`, `bytes` or `percent`; in a table or number, each of the `values` can have its own |
+| `scale` | `linear` or `log`, of a line |
+| `limit` | a number to draw a dashed line at |
 
-After it can come `by path`, for one line or row for each, and `where os = mac and took > 1`. `top 5` before it keeps the largest five, and adds up the others.
+A value, or a `per`, has:
+
+| | |
+|---|---|
+| `agg` | `count`, `sum`, `average`, `max`, `latest`, `distinct`, `p50`, `p90`, `p95`, `p99` or `p99.9` |
+| `field` | what it's of; `count` without one is how many events there were |
+| `where` | what only this one is narrowed down to |
+
+A `where` is `{ os = "mac" }`, `{ os = { not = "mac" } }`, or `{ took = { gt = 1, lt = 5 } }`, and has to hold in full. Percentiles are right to about 2%, and `distinct` to about 6%.
 
 More: [examples](examples).
 
 ## What goes in
 
-**A program's `/metrics`**, as Prometheus reads it. Labels are fields. Of a counter, what's kept is what was added since the last time, so `sum requests_total` is how many there were. Of a histogram, it's how many were of each size, so `p99 request_seconds` works.
+**A program's `/metrics`**, as Prometheus reads it. Labels are fields. Of a counter, what's kept is what was added since the last time, so the `sum` of `requests_total` is how many there were. Of a histogram, it's how many were of each size, so the `p99` of `request_seconds` works.
 
 **Events**, one or an array of them:
 

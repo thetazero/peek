@@ -117,7 +117,7 @@
   };
 
   function draw({ chart, svg }) {
-    const W = svg.clientWidth, { lines, limit, unit } = chart, show = SHOW[unit], stacked = chart.type === 'area';
+    const W = svg.clientWidth, { lines, limit, units: [unit] } = chart, show = SHOW[unit], stacked = chart.type === 'area';
     const count = Math.max(0, ...lines.map((l) => l[1].length));
     const x = (i) => LEFT + (timeOf(i) - data.start) / (data.end - data.start) * (W - LEFT - RIGHT);
     // What a line is drawn at: in a stack, on top of those below it.
@@ -128,9 +128,9 @@
       lines.forEach((l, n) => at[n][i] = stacked ? (any ? sum += l[1][i] ?? 0 : null) : l[1][i]);
     }
     const all = at.flat().filter((v) => v != null);
-    let top = Math.max(limit ? limit[1] * 1.1 : 0, ...all), marks = [], y;
-    if (chart.log) {
-      const least = Math.min(...all.filter((v) => v > 0), limit?.[1] ?? Infinity);
+    let top = Math.max((limit ?? 0) * 1.1, ...all), marks = [], y;
+    if (chart.scale === 'log') {
+      const least = Math.min(...all.filter((v) => v > 0), limit > 0 ? limit : Infinity);
       let low = Number.isFinite(least) ? Math.floor(Math.log10(least) + 1e-9) : 0;
       const high = Math.max(low + 2, top > 0 ? Math.ceil(Math.log10(top) - 1e-9) : 0);
       low = Math.max(low, high - 7);
@@ -168,7 +168,7 @@
         if (stacked) out += `<path d="${path(run, at[n])}${path([...run].reverse(), at[n - 1]).replace('M', 'L')}Z" fill="${colorOf(line, n)}"/>`;
       }
     });
-    if (limit) out += `<line x1="${LEFT}" x2="${W - RIGHT}" y1="${y(limit[1])}" y2="${y(limit[1])}" stroke="var(--dim)" stroke-width="1.5" stroke-dasharray="6 4"/>`;
+    if (limit != null) out += `<line x1="${LEFT}" x2="${W - RIGHT}" y1="${y(limit)}" y2="${y(limit)}" stroke="var(--dim)" stroke-width="1.5" stroke-dasharray="6 4"/>`;
     if (!stacked) lines.forEach((line, n) => {
       for (const run of runs(at[n])) {
         out += run.length > 1 ? `<path d="${path(run, at[n])}" fill="none" stroke="${colorOf(line, n)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
@@ -193,7 +193,7 @@
     pointed = Math.max(0, Math.min(count - 1, Math.round(at) - 1));
     drawn.forEach(draw);
     const rows = chart.lines.map((line, n) => [line, n]).filter(([line]) => line[1][pointed] != null).map(([line, n]) =>
-      make('div', '', {}, make('span', nameOf(line), { class: 'key', style: `--color: ${colorOf(line, n)}` }), make('b', SHOW[chart.unit](line[1][pointed]))));
+      make('div', '', {}, make('span', nameOf(line), { class: 'key', style: `--color: ${colorOf(line, n)}` }), make('b', SHOW[chart.units[0]](line[1][pointed]))));
     // As they lie on top of each other.
     if (chart.type === 'area') rows.reverse();
     tip.replaceChildren(make('span', say(timeOf(pointed), dayOf(data.start) === dayOf(Date.now() / 1000) ? SECOND : { ...DAY, ...SECOND })), ...(rows.length ? rows : [make('div', 'No data')]));
@@ -255,7 +255,7 @@
       svg.addEventListener('pointerleave', leave);
       section.append(make('div', '', { class: 'legend' }, ...(chart.lines.length > 1 || chart.lines[0]?.[0] !== chart.title
         ? chart.lines.map((l, i) => make('span', nameOf(l), { class: 'key', style: `--color: ${colorOf(l, i)}` })) : []),
-        ...(chart.limit ? [make('span', `${chart.limit[0]}: ${SHOW[chart.unit](chart.limit[1])}`, { class: 'limit' })] : [])), svg);
+        ...(chart.limit != null ? [make('span', `Limit: ${SHOW[chart.units[0]](chart.limit)}`, { class: 'limit' })] : [])), svg);
       drawn.push({ chart, svg });
       return section;
     }));

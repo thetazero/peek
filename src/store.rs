@@ -57,16 +57,19 @@ pub fn heard() -> Fields {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::query::Is;
+    use crate::query::{EVENT, Family, Is, Part};
     use crate::sqlite::Sqlite;
 
     fn event(path: &str, os: &str, took: f64) -> Fields {
         vec![(String::new(), Value::Number(1.0)), ("path".into(), Value::Text(path.into())), ("os".into(), Value::Text(os.into())), ("took".into(), Value::Number(took))]
     }
 
-    fn ask(store: &dyn Store, query: &str, only: &[Where], step: Time) -> Lines {
-        let query = Query::parse(query).unwrap();
-        store.answer(&Ask { project: "p", query: &query, only, among: None, from: 0, to: 30 * SECOND, step: step * SECOND }).unwrap()
+    fn ask(store: &dyn Store, query: &Query, only: &[Where], step: Time) -> Lines {
+        store.answer(&Ask { project: "p", query, only, among: None, from: 0, to: 30 * SECOND, step: step * SECOND }).unwrap()
+    }
+
+    fn by_path(query: Query) -> Query {
+        Query { by: Some("path".into()), ..query }
     }
 
     fn one(name: &str, values: &[Option<f64>]) -> (Group, Vec<Option<f64>>) {
@@ -79,22 +82,25 @@ mod tests {
         store.add("p", 12 * SECOND, &[heard()]).unwrap();
         store.add("other", SECOND, &[event("/a", "mac", 100.0)]).unwrap();
 
-        assert_eq!(ask(store, "count", &[], 10), [one("", &[Some(3.0), Some(0.0), None])]);
-        assert_eq!(ask(store, "average took", &[], 10), [one("", &[Some(4.0), None, None])]);
-        assert_eq!(ask(store, "sum took by path", &[], 10), [one("/b", &[Some(8.0), Some(0.0), None]), one("/a", &[Some(4.0), Some(0.0), None])]);
-        assert_eq!(ask(store, "top 1 max took by path", &[], 30), [one("/b", &[Some(8.0)]), one("rest", &[Some(3.0)])]);
-        assert_eq!(ask(store, "sum took / count where os = mac", &[], 30), [one("", &[Some(4.5)])]);
-        assert_eq!(ask(store, "count where took > 2 / count by path", &[], 30), [one("/b", &[Some(1.0)]), one("/a", &[Some(0.5)])]);
-        let mac = Where { field: "os".into(), is: Is::Equal, value: "mac".into() };
-        assert_eq!(ask(store, "distinct path where took < 5", &[mac], 30), [one("", &[Some(1.0)])]);
-        assert_eq!(ask(store, "count nothing", &[], 30), [one("", &[None])]);
+        let only = |field: &str, is| Where { field: field.into(), is };
+        let mac = only("os", Is::Equal("mac".into()));
+        let count = Query::of(Family::Count, EVENT).part;
+        let slow = Part { only: vec![only("took", Is::More(2.0))], ..count.clone() };
+        assert_eq!(ask(store, &Query::of(Family::Count, EVENT), &[], 10), [one("", &[Some(3.0), Some(0.0), None])]);
+        assert_eq!(ask(store, &Query::of(Family::Average, "took"), &[], 10), [one("", &[Some(4.0), None, None])]);
+        assert_eq!(ask(store, &by_path(Query::of(Family::Sum, "took")), &[], 10), [one("/b", &[Some(8.0), Some(0.0), None]), one("/a", &[Some(4.0), Some(0.0), None])]);
+        assert_eq!(ask(store, &Query { top: Some(1), ..by_path(Query::of(Family::Max, "took")) }, &[], 30), [one("/b", &[Some(8.0)]), one("rest", &[Some(3.0)])]);
+        assert_eq!(ask(store, &Query { over: Some(count.clone()), only: vec![mac.clone()], ..Query::of(Family::Sum, "took") }, &[], 30), [one("", &[Some(4.5)])]);
+        assert_eq!(ask(store, &by_path(Query { part: slow, over: Some(count), ..Query::of(Family::Count, EVENT) }), &[], 30), [one("/b", &[Some(1.0)]), one("/a", &[Some(0.5)])]);
+        assert_eq!(ask(store, &Query { only: vec![only("took", Is::Less(5.0))], ..Query::of(Family::Distinct, "path") }, &[mac], 30), [one("", &[Some(1.0)])]);
+        assert_eq!(ask(store, &Query::of(Family::Count, "nothing"), &[], 30), [one("", &[None])]);
 
-        let (query, among) = (Query::parse("count by path").unwrap(), ["/b".to_string(), "/c".to_string()]);
+        let (query, among) = (by_path(Query::of(Family::Count, EVENT)), ["/b".to_string(), "/c".to_string()]);
         let asked = Ask { project: "p", query: &query, only: &[], among: Some(&among), from: 0, to: 30 * SECOND, step: 30 * SECOND };
         assert_eq!(store.answer(&asked).unwrap(), [one("/b", &[Some(1.0)]), one("/c", &[Some(0.0)]), one("rest", &[Some(2.0)])]);
 
         store.forget("p", 10 * SECOND).unwrap();
-        assert_eq!(ask(store, "count", &[], 30), [one("", &[Some(0.0)])]);
+        assert_eq!(ask(store, &Query::of(Family::Count, EVENT), &[], 30), [one("", &[Some(0.0)])]);
     }
 
     #[test]
@@ -109,6 +115,6 @@ mod tests {
             let events: Vec<_> = (0..100).map(|n| event(&if n < 10 { "/often".into() } else { format!("/{i}-{n}") }, "mac", 1.0)).collect();
             store.add("p", SECOND + i, &events).unwrap();
         }
-        assert_eq!(ask(&store, "top 1 count by path", &[], 30), [one("/often", &[Some(2000.0)]), one("rest", &[Some(18000.0)])]);
+        assert_eq!(ask(&store, &Query { top: Some(1), ..by_path(Query::of(Family::Count, EVENT)) }, &[], 30), [one("/often", &[Some(2000.0)]), one("rest", &[Some(18000.0)])]);
     }
 }

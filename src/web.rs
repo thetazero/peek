@@ -1,6 +1,6 @@
 //! The page, what it shows, and events that are sent.
 use crate::Peek;
-use crate::config::{Chart, Project, Type};
+use crate::config::{Chart, Project, Shown, Type};
 use crate::metrics::Fields;
 use crate::query::{EVENT, Family, Is, Query, Where, is_field};
 use crate::sqlite::Sqlite;
@@ -179,7 +179,7 @@ fn data(peek: &Peek, store: &Sqlite, answers: &Answers, name: &str, project: &Pr
         } else if key == "to" {
             until = Some(whole(&value)?);
         } else if let Some(field) = key.strip_prefix("where.").filter(|f| project.filters.iter().any(|p| p == f)) {
-            only.push(Where { field: field.into(), is: Is::Equal, value });
+            only.push(Where { field: field.into(), is: Is::Equal(value) });
         } else {
             return Err(format!("there's no filter `{key}`"));
         }
@@ -196,7 +196,7 @@ fn data(peek: &Peek, store: &Sqlite, answers: &Answers, name: &str, project: &Pr
     let charts: Vec<_> = project.charts.iter().map(|chart| drawn(store, name, project, chart, &only, from, to, step)).collect();
     let mut filters = Vec::new();
     for field in &project.filters {
-        let query = Query::parse(&format!("top 50 count {field} by {field}"))?;
+        let query = Query { by: Some(field.clone()), top: Some(50), ..Query::of(Family::Count, field) };
         let found = store.answer(&Ask { project: name, query: &query, only: &[], among: None, from, to, step: to - from })?;
         let mut values: Vec<_> = found.into_iter().filter_map(|(group, _)| if let Group::Is(value) = group { Some(value) } else { None }).collect();
         values.sort();
@@ -224,10 +224,10 @@ type Line = (Json, Vec<Option<f64>>);
 #[allow(clippy::too_many_arguments)]
 fn drawn(store: &Sqlite, name: &str, project: &Project, chart: &Chart, only: &[Where], from: Time, to: Time, step: Time) -> Json {
     let over_time = chart.r#type.over_time();
-    let mut out = json!({ "title": chart.title, "type": chart.r#type, "unit": chart.units[0], "units": chart.units, "log": chart.log, "limit": chart.limit });
+    let mut out = json!({ "title": chart.title, "type": chart.r#type, "units": chart.values.iter().map(|v| v.unit).collect::<Vec<_>>(), "scale": chart.scale, "limit": chart.limit });
     let mut lines: Vec<Line> = Vec::new();
     let mut columns = Vec::new();
-    for (i, (title, query)) in chart.show.iter().enumerate() {
+    for (i, Shown { name: title, query, .. }) in chart.values.iter().enumerate() {
         // What a program last said is of no use once it's gone.
         let stale = !over_time && query.part.family == Family::Latest && !project.read.is_empty();
         let from = if stale { from.max(to - (3 * project.least() as i64).max(30) * SECOND) } else { from };
@@ -274,7 +274,7 @@ fn drawn(store: &Sqlite, name: &str, project: &Project, chart: &Chart, only: &[W
         lines.iter_mut().filter(|_| chart.r#type == Type::Table).for_each(|(_, values)| values.resize(i + 1, None));
     }
     // By name, so that a color stays with what it's of. The rest is last.
-    if over_time && chart.show[0].1.by.is_some() {
+    if over_time && chart.values[0].query.by.is_some() {
         lines.sort_by_key(|(name, _)| (name.is_null(), name.to_string()));
     }
     out["columns"] = json!(columns);

@@ -47,7 +47,11 @@ impl Tally {
             Family::Max => Tally::Max(None),
             Family::Latest => Tally::Latest(None),
             Family::Distinct => Tally::Distinct(BTreeSet::new()),
-            Family::Percentile(p) => Tally::Percentile(p, BTreeMap::new()),
+            Family::P50 => Tally::Percentile(50.0, BTreeMap::new()),
+            Family::P90 => Tally::Percentile(90.0, BTreeMap::new()),
+            Family::P95 => Tally::Percentile(95.0, BTreeMap::new()),
+            Family::P99 => Tally::Percentile(99.0, BTreeMap::new()),
+            Family::P999 => Tally::Percentile(99.9, BTreeMap::new()),
         }
     }
 
@@ -110,18 +114,16 @@ fn close_to(size: f64) -> i32 {
     if size > 0.0 { (size.ln() / CLOSE.ln()).round() as i32 } else { ZERO }
 }
 
-/// Whether it's as asked: as numbers, if both are.
+/// Whether it's as asked.
 pub fn fits(only: &Where, value: &Value) -> bool {
     let Some(text) = value.text() else { return false };
-    let order = match (text.parse::<f64>(), only.value.parse::<f64>()) {
-        (Ok(a), Ok(b)) => a.partial_cmp(&b),
-        _ => Some(text.as_str().cmp(only.value.as_str())),
-    };
-    match only.is {
-        Is::Equal => order.is_some_and(|o| o.is_eq()),
-        Is::Not => order.is_none_or(|o| o.is_ne()),
-        Is::Less => order.is_some_and(|o| o.is_lt()),
-        Is::More => order.is_some_and(|o| o.is_gt()),
+    let number = text.parse::<f64>().ok();
+    let same = |to: &String| text == *to || number.is_some_and(|n| to.parse() == Ok(n));
+    match &only.is {
+        Is::Equal(to) => same(to),
+        Is::Not(to) => !same(to),
+        Is::Less(than) => number.is_some_and(|n| n < *than),
+        Is::More(than) => number.is_some_and(|n| n > *than),
     }
 }
 
@@ -142,17 +144,17 @@ mod tests {
             assert_eq!(answer(query, &values), Some(right), "{query:?}");
             assert_eq!(answer(query, &[]), None, "{query:?} of nothing");
         }
-        for (query, right) in [(50.0, 50.0), (99.0, 99.0), (100.0, 100.0)] {
-            let got = answer(Family::Percentile(query), &values).unwrap();
-            assert!((got / right - 1.0).abs() < 0.021, "{query}: {got}");
+        for (query, right) in [(Family::P50, 50.0), (Family::P99, 99.0), (Family::P999, 100.0)] {
+            let got = answer(query, &values).unwrap();
+            assert!((got / right - 1.0).abs() < 0.021, "{query:?}: {got}");
         }
     }
 
     #[test]
     fn sizes_count_as_often_as_they_were() {
         let sizes = [Value::Sizes(vec![(0.001, 98.0), (0.5, 1.0)]), Value::Sizes(vec![(8.0, 1.0)])];
-        assert!((answer(Family::Percentile(50.0), &sizes).unwrap() / 0.001 - 1.0).abs() < 0.021);
-        assert!((answer(Family::Percentile(99.0), &sizes).unwrap() / 0.5 - 1.0).abs() < 0.021);
+        assert!((answer(Family::P50, &sizes).unwrap() / 0.001 - 1.0).abs() < 0.021);
+        assert!((answer(Family::P99, &sizes).unwrap() / 0.5 - 1.0).abs() < 0.021);
         assert_eq!(answer(Family::Max, &sizes), Some(8.0));
     }
 
@@ -165,9 +167,9 @@ mod tests {
 
     #[test]
     fn numbers_compare_as_numbers() {
-        let fits = |is, value: &str, to: &Value| fits(&Where { field: "x".into(), is, value: value.into() }, to);
-        assert!(fits(Is::More, "9", &Value::Number(10.0)));
-        assert!(fits(Is::Equal, "200", &Value::Text("200.0".into())));
-        assert!(fits(Is::Not, "android", &Value::Text("ios".into())));
+        let fits = |is, value: Value| fits(&Where { field: "x".into(), is }, &value);
+        assert!(fits(Is::More(9.0), Value::Text("10".into())) && !fits(Is::More(9.0), Value::Text("many".into())));
+        assert!(fits(Is::Equal("200".into()), Value::Text("200.0".into())));
+        assert!(fits(Is::Not("android".into()), Value::Text("ios".into())));
     }
 }

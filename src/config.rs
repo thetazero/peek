@@ -1,5 +1,5 @@
 //! The folder of files that say what to read and what to show: one for each project.
-use crate::query::{Family, Query, is_field};
+use crate::query::{EVENT, Family, Is, Part, Query, Where, is_field};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -64,12 +64,67 @@ pub enum Unit {
     Percent,
 }
 
-/// One for all, or one for each thing that's shown.
+#[derive(Clone, Copy, Default, Deserialize, serde::Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Scale {
+    #[default]
+    Linear,
+    Log,
+}
+
 #[derive(Deserialize)]
-#[serde(untagged)]
-enum Units {
-    One(Unit),
-    Each(BTreeMap<String, Unit>),
+#[serde(untagged, expecting = "expected text, a number, true or false")]
+enum Plain {
+    Bool(bool),
+    Number(f64),
+    Text(String),
+}
+
+impl Plain {
+    fn text(self) -> String {
+        match self {
+            Plain::Bool(b) => b.to_string(),
+            Plain::Number(n) => n.to_string(),
+            Plain::Text(t) => t,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, expecting = "expected a value, or a table of `not`, `gt` and `lt`, where the last two are numbers")]
+enum Condition {
+    Is(Plain),
+    Compared(Compared),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Compared {
+    not: Option<Plain>,
+    gt: Option<f64>,
+    lt: Option<f64>,
+}
+
+type Conditions = BTreeMap<String, Condition>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct One {
+    agg: Family,
+    field: Option<String>,
+    #[serde(default)]
+    r#where: Conditions,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Named {
+    name: String,
+    unit: Option<Unit>,
+    agg: Family,
+    field: Option<String>,
+    #[serde(default)]
+    r#where: Conditions,
 }
 
 #[derive(Deserialize)]
@@ -77,12 +132,20 @@ enum Units {
 struct Written {
     title: String,
     r#type: Type,
-    unit: Option<Units>,
     #[serde(default)]
-    log: bool,
+    unit: Unit,
     #[serde(default)]
-    limit: toml::Table,
-    show: toml::Value,
+    scale: Scale,
+    limit: Option<f64>,
+    value: Option<One>,
+    #[serde(default)]
+    values: Vec<Named>,
+    /// These are for all values.
+    per: Option<One>,
+    by: Option<String>,
+    top: Option<usize>,
+    #[serde(default)]
+    r#where: Conditions,
 }
 
 #[derive(Deserialize)]
@@ -90,11 +153,45 @@ struct Written {
 pub struct Chart {
     pub title: String,
     pub r#type: Type,
-    /// Of each thing that's shown.
-    pub units: Vec<Unit>,
-    pub log: bool,
-    pub limit: Option<(String, f64)>,
-    pub show: Vec<(String, Query)>,
+    pub scale: Scale,
+    pub limit: Option<f64>,
+    pub values: Vec<Shown>,
+}
+
+/// One of the things that a chart shows.
+pub struct Shown {
+    pub name: String,
+    pub unit: Unit,
+    pub query: Query,
+}
+
+fn field(name: String) -> Result<String, String> {
+    if is_field(&name) { Ok(name) } else { Err(format!("`{name}` can't be the name of a field")) }
+}
+
+fn wheres(all: Conditions) -> Result<Vec<Where>, String> {
+    let mut only = Vec::new();
+    for (name, condition) in all {
+        let name = field(name)?;
+        let is: Vec<Is> = match condition {
+            Condition::Is(value) => vec![Is::Equal(value.text())],
+            Condition::Compared(c) => [c.not.map(|v| Is::Not(v.text())), c.gt.map(Is::More), c.lt.map(Is::Less)].into_iter().flatten().collect(),
+        };
+        if is.is_empty() {
+            return Err(format!("what should `{name}` be compared to?"));
+        }
+        only.extend(is.into_iter().map(|is| Where { field: name.clone(), is }));
+    }
+    Ok(only)
+}
+
+fn part(one: One) -> Result<Part, String> {
+    let field = match one.field {
+        Some(name) => field(name)?,
+        None if one.agg == Family::Count => EVENT.into(),
+        None => return Err("only `count` can be without a `field`".into()),
+    };
+    Ok(Part { family: one.agg, field, only: wheres(one.r#where)? })
 }
 
 /// As many as there are colors that can be told apart, and one of them is for the rest.
@@ -110,61 +207,50 @@ impl TryFrom<Written> for Chart {
     type Error = String;
 
     fn try_from(w: Written) -> Result<Chart, String> {
-        let wrong = |why: &str| format!("chart \"{}\": {why}", w.title);
-        let parse = |name: &str, text: &toml::Value| {
-            let text = text.as_str().ok_or(wrong("what to show is text, like \"count by path\""))?;
-            Ok::<_, String>((name.to_string(), Query::parse(text).map_err(|why| wrong(&format!("`{text}`: {why}")))?))
-        };
-        let mut show: Vec<_> = match &w.show {
-            toml::Value::Table(all) => all.iter().map(|(name, text)| parse(name, text)).collect::<Result<_, _>>()?,
-            one => vec![parse(&w.title, one)?],
-        };
-        let groups = show.iter().filter(|(_, q)| q.by.is_some()).count();
-        let over_time = w.r#type.over_time();
-        if show.is_empty() || show.len() > COLORS {
-            return Err(wrong("it shows 1 to 8 things"));
-        }
-        if w.r#type == Type::Table {
-            if show.iter().any(|(_, q)| q.by.is_none() || q.by != show[0].1.by) {
-                return Err(wrong("all of a table is `by` the same field"));
-            }
-        } else if groups > 0 && show.len() > 1 {
-            return Err(wrong("with a `by`, it can show only one thing"));
-        }
-        if w.r#type == Type::Number && groups > 0 {
-            return Err(wrong("a number can't have a `by`"));
-        }
-        let most = if over_time { COLORS - 1 } else { 50 };
-        if show.iter().any(|(_, q)| q.top.is_some_and(|top| top > most)) {
-            return Err(wrong(&format!("`top` is at most {most} here")));
-        }
-        for (_, query) in show.iter_mut().filter(|(_, q)| q.by.is_some()) {
-            query.top.get_or_insert(most.min(20));
-        }
-        if w.r#type == Type::Area && show.iter().any(|(_, q)| q.over.is_none() && matches!(q.part.family, Family::Percentile(_) | Family::Max | Family::Distinct)) {
-            return Err(wrong("an area is stacked, and these don't add up: use a line"));
-        }
-        if w.log && w.r#type != Type::Line || !w.limit.is_empty() && !over_time {
-            return Err(wrong("only a line can have `log`, and only a line or area a `limit`"));
-        }
-        let mut limits = w.limit.iter().map(|(name, v)| v.as_float().or(v.as_integer().map(|n| n as f64)).map(|n| (name.clone(), n)));
-        let limit = limits.next().map(|l| l.ok_or(wrong("a `limit` is a name and a number"))).transpose()?;
-        if limits.next().is_some() {
-            return Err(wrong("it can have only one `limit`"));
-        }
-        let units = match &w.unit {
-            None => vec![Unit::Plain; show.len()],
-            Some(Units::One(unit)) => vec![*unit; show.len()],
-            Some(Units::Each(_)) if !matches!(w.r#type, Type::Number | Type::Table) => return Err(wrong("all of it has one `unit`")),
-            Some(Units::Each(each)) => {
-                if let Some(name) = each.keys().find(|name| !show.iter().any(|(n, _)| n == *name)) {
-                    return Err(wrong(&format!("it has a `unit` for \"{name}\", which it doesn't show")));
-                }
-                show.iter().map(|(name, _)| each.get(name).copied().unwrap_or_default()).collect()
-            }
-        };
-        Ok(Chart { r#type: w.r#type, units, log: w.log, limit, show, title: w.title })
+        let title = w.title.clone();
+        chart(w).map_err(|why| format!("chart \"{title}\": {why}"))
     }
+}
+
+fn chart(w: Written) -> Result<Chart, String> {
+    let written = match (w.value, w.values) {
+        (Some(one), all) if all.is_empty() => vec![(w.title.clone(), w.unit, one)],
+        (None, all) if (1..=COLORS).contains(&all.len()) => {
+            all.into_iter().map(|v| (v.name, v.unit.unwrap_or(w.unit), One { agg: v.agg, field: v.field, r#where: v.r#where })).collect()
+        }
+        _ => return Err("it has one `value`, or 1 to 8 `values`".into()),
+    };
+    let over_time = w.r#type.over_time();
+    let (grouped, most) = (w.by.is_some(), if over_time { COLORS - 1 } else { 50 });
+    match w.r#type {
+        Type::Table if !grouped => return Err("a table needs a `by`".into()),
+        Type::Number if grouped => return Err("a number can't have a `by`".into()),
+        Type::Line | Type::Area | Type::Bar if grouped && written.len() > 1 => return Err("with a `by`, it can have only one `value`".into()),
+        _ => {}
+    }
+    if w.top.is_some_and(|top| !grouped || !(1..=most).contains(&top)) {
+        return Err(format!("`top` needs a `by`, and is 1 to {most} here"));
+    }
+    if w.scale == Scale::Log && w.r#type != Type::Line || w.limit.is_some() && !over_time {
+        return Err("only a line can have a `log` scale, and only a line or area a `limit`".into());
+    }
+    let (over, by, only) = (w.per.map(part).transpose()?, w.by.map(field).transpose()?, wheres(w.r#where)?);
+    let top = grouped.then(|| w.top.unwrap_or(most.min(20)));
+    let mut values: Vec<Shown> = Vec::new();
+    for (name, unit, one) in written {
+        if values.iter().any(|v| v.name == name) {
+            return Err(format!("two values are called \"{name}\""));
+        }
+        if !matches!(w.r#type, Type::Number | Type::Table) && unit != w.unit {
+            return Err("all of it has one `unit`".into());
+        }
+        if w.r#type == Type::Area && over.is_none() && !matches!(one.agg, Family::Count | Family::Sum | Family::Average | Family::Latest) {
+            return Err("an area is stacked, and these don't add up: use a line".into());
+        }
+        let part = part(one).map_err(|why| format!("\"{name}\": {why}"))?;
+        values.push(Shown { name, unit, query: Query { part, over: over.clone(), by: by.clone(), top, only: only.clone() } });
+    }
+    Ok(Chart { title: w.title, r#type: w.r#type, scale: w.scale, limit: w.limit, values })
 }
 
 impl Project {
@@ -228,25 +314,63 @@ mod tests {
         assert!(!projects.is_empty());
     }
 
+    fn chart(text: &str) -> Result<Chart, String> {
+        project("p", &format!("[[chart]]\ntitle = \"T\"\n{text}")).map(|mut p| p.charts.remove(0))
+    }
+
     #[test]
-    fn what_a_chart_shows_stays_in_order() {
-        let text = "[[chart]]\ntitle = \"T\"\ntype = \"line\"\nshow = { Z = \"count\", A = \"max x\" }";
-        let names: Vec<_> = project("p", text).unwrap().charts[0].show.iter().map(|(n, _)| n.clone()).collect();
-        assert_eq!(names, ["Z", "A"]);
+    fn a_query_is_as_it_is_written() {
+        let chart = chart(
+            r#"
+            type = "line"
+            value = { agg = "p99.9", field = "took", where = { status = { gt = 199, lt = 300 } } }
+            per = { agg = "count" }
+            by = "path"
+            top = 5
+            where = { os = "Windows 11", new = true, country = { not = "NZ" } }"#,
+        )
+        .unwrap();
+        let only = |field: &str, is| Where { field: field.into(), is };
+        let part = Part { family: Family::P999, field: "took".into(), only: vec![only("status", Is::More(199.0)), only("status", Is::Less(300.0))] };
+        let over = Some(Part { family: Family::Count, field: EVENT.into(), only: vec![] });
+        let all = vec![only("country", Is::Not("NZ".into())), only("new", Is::Equal("true".into())), only("os", Is::Equal("Windows 11".into()))];
+        assert_eq!(chart.values[0].query, Query { part, over, by: Some("path".into()), top: Some(5), only: all });
+    }
+
+    #[test]
+    fn values_stay_in_order_with_their_units() {
+        let chart = chart("type = \"number\"\nunit = \"bytes\"\nvalues = [{ name = \"Z\", agg = \"count\" }, { name = \"A\", agg = \"max\", field = \"x\", unit = \"seconds\" }]").unwrap();
+        let got: Vec<_> = chart.values.iter().map(|v| (v.name.as_str(), v.unit)).collect();
+        assert!(got == [("Z", Unit::Bytes), ("A", Unit::Seconds)]);
+    }
+
+    #[test]
+    fn a_broken_chart_says_why() {
+        for (text, why) in [
+            ("type = \"pie\"", "pie"),
+            ("type = \"line\"", "one `value`"),
+            ("type = \"line\"\nvalue = \"count\"", "expected struct"),
+            ("type = \"line\"\nvalue = { agg = \"median\", field = \"x\" }", "median"),
+            ("type = \"line\"\nvalue = { agg = \"sum\" }", "without a `field`"),
+            ("type = \"line\"\nvalue = { agg = \"sum\", field = \"a b\" }", "a b"),
+            ("type = \"line\"\nvalue = { agg = \"count\", were = {} }", "were"),
+            ("type = \"line\"\nvalue = { agg = \"count\", where = { x = {} } }", "compared"),
+            ("type = \"line\"\nvalue = { agg = \"count\", where = { x = { gt = \"a\" } } }", "are numbers"),
+            ("type = \"area\"\nvalue = { agg = \"p99\", field = \"x\" }", "stacked"),
+            ("type = \"line\"\nby = \"x\"\ntop = 9\nvalue = { agg = \"count\" }", "1 to 7"),
+            ("type = \"line\"\ntop = 5\nvalue = { agg = \"count\" }", "needs a `by`"),
+            ("type = \"table\"\nvalue = { agg = \"count\" }", "needs a `by`"),
+            ("type = \"bar\"\nscale = \"log\"\nvalue = { agg = \"count\" }", "`log`"),
+            ("type = \"number\"\nvalues = [{ name = \"A\", agg = \"count\" }, { name = \"A\", agg = \"count\" }]", "called \"A\""),
+        ] {
+            let got = chart(text).err().unwrap_or_default();
+            assert!(got.contains(why), "{text}: {got}");
+        }
     }
 
     #[test]
     fn a_broken_file_says_why() {
-        for (text, why) in [
-            ("colour = 1", "colour"),
-            ("[[chart]]\ntitle = \"T\"\ntype = \"pie\"\nshow = \"count\"", "pie"),
-            ("[[chart]]\ntitle = \"T\"\ntype = \"line\"\nshow = \"median x\"", "median"),
-            ("[[chart]]\ntitle = \"T\"\ntype = \"area\"\nshow = \"p99 x\"", "stacked"),
-            ("[[chart]]\ntitle = \"T\"\ntype = \"line\"\nshow = \"top 9 count by x\"", "at most 7"),
-            ("[[chart]]\ntitle = \"T\"\ntype = \"table\"\nshow = \"count\"", "same field"),
-            ("[[chart]]\ntitle = \"T\"\ntype = \"number\"\nunit = { X = \"bytes\" }\nshow = \"count\"", "doesn't show"),
-            ("[[read]]\nname = \"a\"\nurl = \"ftp://x\"", "http"),
-        ] {
+        for (text, why) in [("colour = 1", "colour"), ("[[read]]\nname = \"a\"\nurl = \"ftp://x\"", "http"), ("filters = [\"a b\"]", "a b")] {
             let got = project("p", text).err().unwrap();
             assert!(got.contains(why), "{got}");
         }
