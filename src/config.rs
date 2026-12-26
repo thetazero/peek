@@ -244,7 +244,7 @@ fn chart(w: Written) -> Result<Chart, String> {
         if !matches!(w.r#type, Type::Number | Type::Table) && unit != w.unit {
             return Err("all of it has one `unit`".into());
         }
-        if w.r#type == Type::Area && over.is_none() && !matches!(one.agg, Family::Count | Family::Sum | Family::Average | Family::Latest) {
+        if w.r#type == Type::Area && over.is_none() && !matches!(one.agg, Family::Count | Family::Sum | Family::Average | Family::Latest | Family::Distinct) {
             return Err("an area is stacked, and these don't add up: use a line".into());
         }
         let part = part(one).map_err(|why| format!("\"{name}\": {why}"))?;
@@ -342,6 +342,11 @@ mod tests {
         let chart = chart("type = \"number\"\nunit = \"bytes\"\nvalues = [{ name = \"Z\", agg = \"count\" }, { name = \"A\", agg = \"max\", field = \"x\", unit = \"seconds\" }]").unwrap();
         let got: Vec<_> = chart.values.iter().map(|v| (v.name.as_str(), v.unit)).collect();
         assert!(got == [("Z", Unit::Bytes), ("A", Unit::Seconds)]);
+    }
+
+    #[test]
+    fn how_many_of_each_group_there_are_can_be_stacked() {
+        assert!(chart("type = \"area\"\nby = \"version\"\nvalue = { agg = \"distinct\", field = \"pod\" }").is_ok());
     }
 
     #[test]
