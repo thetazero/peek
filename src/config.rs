@@ -194,8 +194,10 @@ fn part(one: One) -> Result<Part, String> {
     Ok(Part { family: one.agg, field, only: wheres(one.r#where)? })
 }
 
-/// As many as there are colors that can be told apart, and one of them is for the rest.
-const COLORS: usize = 8;
+/// The most that `top` can be, and what it is if not said: fewer over time, where many are hard to tell apart.
+const MOST: usize = 50;
+const USUAL: usize = 20;
+const USUAL_OVER_TIME: usize = 7;
 
 impl Type {
     pub fn over_time(self) -> bool {
@@ -215,27 +217,27 @@ impl TryFrom<Written> for Chart {
 fn chart(w: Written) -> Result<Chart, String> {
     let written = match (w.value, w.values) {
         (Some(one), all) if all.is_empty() => vec![(w.title.clone(), w.unit, one)],
-        (None, all) if (1..=COLORS).contains(&all.len()) => {
+        (None, all) if !all.is_empty() => {
             all.into_iter().map(|v| (v.name, v.unit.unwrap_or(w.unit), One { agg: v.agg, field: v.field, r#where: v.r#where })).collect()
         }
-        _ => return Err("it has one `value`, or 1 to 8 `values`".into()),
+        _ => return Err("it has one `value`, or a list of `values`".into()),
     };
     let over_time = w.r#type.over_time();
-    let (grouped, most) = (w.by.is_some(), if over_time { COLORS - 1 } else { 50 });
+    let grouped = w.by.is_some();
     match w.r#type {
         Type::Table if !grouped => return Err("a table needs a `by`".into()),
         Type::Number if grouped => return Err("a number can't have a `by`".into()),
         Type::Line | Type::Area | Type::Bar if grouped && written.len() > 1 => return Err("with a `by`, it can have only one `value`".into()),
         _ => {}
     }
-    if w.top.is_some_and(|top| !grouped || !(1..=most).contains(&top)) {
-        return Err(format!("`top` needs a `by`, and is 1 to {most} here"));
+    if w.top.is_some_and(|top| !grouped || !(1..=MOST).contains(&top)) {
+        return Err(format!("`top` needs a `by`, and is 1 to {MOST}"));
     }
     if w.scale == Scale::Log && w.r#type != Type::Line || w.limit.is_some() && !over_time {
         return Err("only a line can have a `log` scale, and only a line or area a `limit`".into());
     }
     let (over, by, only) = (w.per.map(part).transpose()?, w.by.map(field).transpose()?, wheres(w.r#where)?);
-    let top = grouped.then(|| w.top.unwrap_or(most.min(20)));
+    let top = grouped.then(|| w.top.unwrap_or(if over_time { USUAL_OVER_TIME } else { USUAL }));
     let mut values: Vec<Shown> = Vec::new();
     for (name, unit, one) in written {
         if values.iter().any(|v| v.name == name) {
@@ -345,6 +347,15 @@ mod tests {
     }
 
     #[test]
+    fn there_can_be_more_lines_than_colors() {
+        let values: Vec<_> = (0..20).map(|i| format!("{{ name = \"{i}\", agg = \"sum\", field = \"x{i}\" }}")).collect();
+        assert_eq!(chart(&format!("type = \"area\"\nvalues = [{}]", values.join(","))).unwrap().values.len(), 20);
+        assert!(chart("type = \"area\"\nvalues = []").is_err());
+        let top = |top: &str| chart(&format!("type = \"line\"\nby = \"x\"\n{top}\nvalue = {{ agg = \"count\" }}")).unwrap().values[0].query.top;
+        assert_eq!((top("top = 50"), top("")), (Some(50), Some(7)));
+    }
+
+    #[test]
     fn how_many_of_each_group_there_are_can_be_stacked() {
         assert!(chart("type = \"area\"\nby = \"version\"\nvalue = { agg = \"distinct\", field = \"pod\" }").is_ok());
     }
@@ -362,7 +373,7 @@ mod tests {
             ("type = \"line\"\nvalue = { agg = \"count\", where = { x = {} } }", "compared"),
             ("type = \"line\"\nvalue = { agg = \"count\", where = { x = { gt = \"a\" } } }", "are numbers"),
             ("type = \"area\"\nvalue = { agg = \"p99\", field = \"x\" }", "stacked"),
-            ("type = \"line\"\nby = \"x\"\ntop = 9\nvalue = { agg = \"count\" }", "1 to 7"),
+            ("type = \"line\"\nby = \"x\"\ntop = 51\nvalue = { agg = \"count\" }", "1 to 50"),
             ("type = \"line\"\ntop = 5\nvalue = { agg = \"count\" }", "needs a `by`"),
             ("type = \"table\"\nvalue = { agg = \"count\" }", "needs a `by`"),
             ("type = \"bar\"\nscale = \"log\"\nvalue = { agg = \"count\" }", "`log`"),

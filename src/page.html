@@ -80,6 +80,12 @@
 <div id="tip" hidden></div>
 <script>
   const COLORS = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#9887ef', '#eb6263'];
+  // After the last color come lighter ones, then darker ones.
+  const SHADES = ['', 'white 50%', 'black 45%'];
+  const shadeOf = (i) => {
+    const color = COLORS[i % COLORS.length], shade = SHADES[Math.floor(i / COLORS.length) % SHADES.length];
+    return shade ? `color-mix(in srgb, ${color}, ${shade})` : color;
+  };
   const SPANS = { '10 min': 600, '1 hour': 3600, '6 hours': 21600, '1 day': 86400, '1 week': 604800, '1 month': 2592000 };
   const H = 200, LEFT = 58, RIGHT = 10, TOP = 12, BOTTOM = 22;
   const $ = (what) => document.querySelector(what), tip = $('#tip');
@@ -123,7 +129,7 @@
     const long = data.end - data.start;
     return say(at, long > 3 * 86400 ? DAY : long > 90000 ? { ...DAY, ...HOUR } : long > 600 ? MINUTE : SECOND);
   };
-  const nameOf = (line) => line[0] ?? 'Others', colorOf = (line, i) => line[0] == null ? 'var(--rest)' : COLORS[i];
+  const nameOf = (line) => line[0] ?? 'Others', colorOf = (line, i) => line[0] == null ? 'var(--rest)' : shadeOf(i);
   const timeOf = (i) => Math.min(data.start + (i + 1) * data.step, data.end);
 
   // A round number, so that a few steps of it reach the top.

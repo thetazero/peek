@@ -30,7 +30,6 @@ value = { agg = "sum", field = "taiga_late_ticks_total" }
 per = { agg = "sum", field = "taiga_tick_seconds_count" }
 
 [[chart]]
-# Two small parts are left out, the weather and what moves, as a chart shows 8 things at most.
 title = "Where a tick's time goes"
 type = "area"
 unit = "seconds"
@@ -38,11 +37,15 @@ values = [
   { name = "Animals", agg = "sum", field = "taiga_tick_animals_seconds_total" },
   { name = "Loading land", agg = "sum", field = "taiga_tick_streaming_seconds_total" },
   { name = "Telling players", agg = "sum", field = "taiga_tick_telling_seconds_total" },
-  { name = "Heat and crops", agg = "sum", field = "taiga_tick_heat_seconds_total" },
+  { name = "Heat", agg = "sum", field = "taiga_tick_heat_seconds_total" },
+  { name = "Crops", agg = "sum", field = "taiga_tick_crops_seconds_total" },
+  { name = "Spoiling food", agg = "sum", field = "taiga_tick_spoiling_seconds_total" },
   { name = "Water", agg = "sum", field = "taiga_tick_water_seconds_total" },
   { name = "Saving", agg = "sum", field = "taiga_tick_saving_seconds_total" },
   { name = "Things", agg = "sum", field = "taiga_tick_things_seconds_total" },
   { name = "Hands and trees", agg = "sum", field = "taiga_tick_hands_seconds_total" },
+  { name = "Weather", agg = "sum", field = "taiga_tick_weather_seconds_total" },
+  { name = "Moving", agg = "sum", field = "taiga_tick_moving_seconds_total" },
 ]
 per = { agg = "sum", field = "taiga_tick_seconds_count" }
 
