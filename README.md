@@ -68,10 +68,10 @@ A chart has:
 | | |
 |---|---|
 | `type` | `line`, `area` (stacked), `bar`, `table` or `number` |
-| `value` or `values` | one thing to show, or up to 8, each with a `name` |
+| `value` or `values` | one thing to show, or several, each with a `name` |
 | `per` | what each value is divided by |
 | `by` | a field: one line or row for each of its values |
-| `top` | the largest so many of those; a line or area adds up the others |
+| `top` | the largest so many of those, up to 50 (if not said, 7 in a line or area, else 20); a line or area adds up the others |
 | `where` | what all of the chart is narrowed down to |
 | `unit` | `plain`, `seconds`, `bytes` or `percent`; in a table or number, each of the `values` can have its own |
 | `scale` | `linear` or `log`, of a line |
