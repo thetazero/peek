@@ -37,6 +37,9 @@
   h2 { font-size: 14px; }
   h2 span { color: var(--dim); font-weight: 400; }
   .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; min-height: 20px; color: var(--dim); font-size: 12px; }
+  .legend button { padding: 0; border-radius: 2px; background: none; }
+  .legend button:hover, .legend button[aria-pressed=true] { background: none; color: var(--ink); }
+  .legend:has([aria-pressed=true]) button:not([aria-pressed=true], :hover) { opacity: .45; }
   .key::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; background: var(--color); }
   .limit::before { content: ""; display: inline-block; width: 16px; margin-right: 5px; border-top: 2px dashed var(--dim); vertical-align: middle; }
   svg { cursor: crosshair; display: block; width: 100%; height: 200px; }
@@ -90,6 +93,8 @@
   const H = 200, LEFT = 58, RIGHT = 10, TOP = 12, BOTTOM = 22;
   const $ = (what) => document.querySelector(what), tip = $('#tip');
   let linkProjects = () => {}, asked, project, data, timer, answered, pointed = null, dragged = null, drawn = [];
+  // The one line that's looked at, of each chart where a label was clicked.
+  const focused = new Map();
 
   // What's asked is in the address, so that it can be sent to someone, and Back undoes it. Times are in UTC there.
   function readAddress() {
@@ -130,6 +135,11 @@
     return say(at, long > 3 * 86400 ? DAY : long > 90000 ? { ...DAY, ...HOUR } : long > 600 ? MINUTE : SECOND);
   };
   const nameOf = (line) => line[0] ?? 'Others', colorOf = (line, i) => line[0] == null ? 'var(--rest)' : shadeOf(i);
+  // The lines to draw, each with its place among all of them, which its color is from. If the one looked at is gone, it's all.
+  const seenIn = (chart) => {
+    const all = chart.lines.map((line, n) => [line, n]), one = all.filter(([line]) => line[0] === focused.get(chart.title));
+    return one.length ? one : all;
+  };
   const timeOf = (i) => Math.min(data.start + (i + 1) * data.step, data.end);
 
   // A round number, so that a few steps of it reach the top.
@@ -140,14 +150,14 @@
   };
 
   function draw({ chart, svg }) {
-    const W = svg.clientWidth, { lines, limit, units: [unit] } = chart, show = SHOW[unit], stacked = chart.type === 'area';
+    const W = svg.clientWidth, { limit, units: [unit] } = chart, seen = seenIn(chart), lines = seen.map(([line]) => line), show = SHOW[unit], stacked = chart.type === 'area';
     const count = Math.max(0, ...lines.map((l) => l[1].length));
     const x = (i) => LEFT + (timeOf(i) - data.start) / (data.end - data.start) * (W - LEFT - RIGHT);
     // What a line is drawn at: in a stack, on top of those below it.
     const at = lines.map(() => []);
     for (let i = 0; i < count; i++) {
       let sum = 0;
-      const any = lines.some((l) => l[1][i] != null);
+      const any = chart.lines.some((l) => l[1][i] != null);
       lines.forEach((l, n) => at[n][i] = stacked ? (any ? sum += l[1][i] ?? 0 : null) : l[1][i]);
     }
     const all = at.flat().filter((v) => v != null);
@@ -186,16 +196,16 @@
       return all;
     };
     const path = (run, values) => run.map((i, n) => `${n ? 'L' : 'M'}${x(i).toFixed(1)} ${y(values?.[i] ?? 0).toFixed(1)}`).join('');
-    lines.forEach((line, n) => {
+    seen.forEach(([line, place], n) => {
       for (const run of runs(at[n])) {
-        if (stacked) out += `<path d="${path(run, at[n])}${path([...run].reverse(), at[n - 1]).replace('M', 'L')}Z" fill="${colorOf(line, n)}"/>`;
+        if (stacked) out += `<path d="${path(run, at[n])}${path([...run].reverse(), at[n - 1]).replace('M', 'L')}Z" fill="${colorOf(line, place)}"/>`;
       }
     });
     if (limit != null) out += `<line x1="${LEFT}" x2="${W - RIGHT}" y1="${y(limit)}" y2="${y(limit)}" stroke="var(--dim)" stroke-width="1.5" stroke-dasharray="6 4"/>`;
-    if (!stacked) lines.forEach((line, n) => {
+    if (!stacked) seen.forEach(([line, place], n) => {
       for (const run of runs(at[n])) {
-        out += run.length > 1 ? `<path d="${path(run, at[n])}" fill="none" stroke="${colorOf(line, n)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
-          : `<circle cx="${x(run[0])}" cy="${y(at[n][run[0]])}" r="3" fill="${colorOf(line, n)}"/>`;
+        out += run.length > 1 ? `<path d="${path(run, at[n])}" fill="none" stroke="${colorOf(line, place)}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`
+          : `<circle cx="${x(run[0])}" cy="${y(at[n][run[0]])}" r="3" fill="${colorOf(line, place)}"/>`;
       }
     });
     if (!all.length) out += `<text x="${(W + LEFT) / 2}" y="${H / 2 - 20}" text-anchor="middle">No data</text>`;
@@ -215,7 +225,7 @@
     const at = (event.clientX - box.left - LEFT) / (box.width - LEFT - RIGHT) * (data.end - data.start) / data.step;
     pointed = Math.max(0, Math.min(count - 1, Math.round(at) - 1));
     drawn.forEach(draw);
-    const rows = chart.lines.map((line, n) => [line, n]).filter(([line]) => line[1][pointed] != null).map(([line, n]) =>
+    const rows = seenIn(chart).filter(([line]) => line[1][pointed] != null).map(([line, n]) =>
       make('div', '', {}, make('span', nameOf(line), { class: 'key', style: `--color: ${colorOf(line, n)}` }), make('b', SHOW[chart.units[0]](line[1][pointed]))));
     // As they lie on top of each other.
     if (chart.type === 'area') rows.reverse();
@@ -245,6 +255,20 @@
     pointed = dragged = null;
     tip.hidden = true;
     drawn.forEach(draw);
+  }
+
+  // Click a label to see only that line, and again to see all.
+  function label(chart, line, i) {
+    const look = { class: 'key', style: `--color: ${colorOf(line, i)}` };
+    if (chart.lines.length < 2) return make('span', nameOf(line), look);
+    const button = make('button', nameOf(line), { ...look, type: 'button', 'aria-pressed': focused.get(chart.title) === line[0] });
+    button.addEventListener('click', () => {
+      const on = focused.get(chart.title) !== line[0];
+      if (on) focused.set(chart.title, line[0]); else focused.delete(chart.title);
+      for (const other of button.parentNode.querySelectorAll('button')) other.setAttribute('aria-pressed', on && other === button);
+      drawn.forEach(draw);
+    });
+    return button;
   }
 
   const shown = (chart, v, i = 0) => v == null ? '–' : SHOW[chart.units[i]](v);
@@ -277,7 +301,7 @@
       svg.addEventListener('pointercancel', leave);
       svg.addEventListener('pointerleave', leave);
       section.append(make('div', '', { class: 'legend' }, ...(chart.lines.length > 1 || chart.lines[0]?.[0] !== chart.title
-        ? chart.lines.map((l, i) => make('span', nameOf(l), { class: 'key', style: `--color: ${colorOf(l, i)}` })) : []),
+        ? chart.lines.map((l, i) => label(chart, l, i)) : []),
         ...(chart.limit != null ? [make('span', `Limit: ${SHOW[chart.units[0]](chart.limit)}`, { class: 'limit' })] : [])), svg);
       drawn.push({ chart, svg });
       return section;
