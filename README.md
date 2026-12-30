@@ -14,7 +14,9 @@ Then open http://localhost:8090. Or as a container, with dashboards in `/dashboa
 
     docker run -p 8090:8090 -v ./dashboards:/dashboards:ro -v peek:/data ghcr.io/thetazero/peek
 
-A page shows the last hour, day and so on, or any range: pick days in a calendar, or type times like `9:28 PM`, `Dec 24 21:30` or `now-90m`. Drag across a chart to zoom in, and go back to undo it. What's shown is in the address, so it can be sent to someone.
+A page shows the last hour, day and so on, or any range: pick days in a calendar, or type times like `9:28 PM`, `Dec 24 21:30` or `now-90m`. Drag across a chart to zoom in, and go back to undo it. The range and filters are in the address, so they can be sent to someone.
+
+Click a label of a chart to see only that line, and again to see all. Ctrl-click (Cmd on a Mac) adds a line or takes it away.
 
 Files are read when it starts. `peek check FOLDER` says what's wrong with them, for CI.
 
