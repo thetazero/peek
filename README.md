@@ -28,6 +28,7 @@ There's no login, and nothing on the page can be changed. Whoever can open it se
 
 ```toml
 title = "Shop"
+home = true                    # it's what peek opens on; if none is, that's the first by name
 keep = 90                      # days; 30 if not said
 token_env = "SHOP_TOKEN"       # the variable with the token that events are sent with
 filters = ["os", "country"]    # the whole page can be narrowed down by these

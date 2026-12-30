@@ -440,7 +440,7 @@
   async function start() {
     const projects = await (await fetch('/projects')).json(), names = projects.map(([name]) => name);
     const here = location.pathname.replaceAll('/', '');
-    project = names.includes(here) ? here : names[0];
+    project = names.includes(here) ? here : (projects.find(([, , home]) => home) ?? projects[0])[0];
     if (projects.length > 1) {
       $('h1').remove();
       $('#projects').append(...projects.map(([name, title]) => make('a', title, name === project ? { 'aria-current': 'page' } : {})));
