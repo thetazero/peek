@@ -11,6 +11,9 @@ pub type Projects = BTreeMap<String, Project>;
 pub struct Project {
     #[serde(default)]
     pub title: String,
+    /// It's the one that `/` shows. If none is, that's the first by name.
+    #[serde(default)]
+    pub home: bool,
     /// How many days events are kept.
     #[serde(default = "a_month")]
     pub keep: u32,
@@ -276,6 +279,10 @@ pub fn load(folder: &Path) -> (Projects, Vec<String>) {
             Err(why) => wrong.push(format!("{name}.toml: {}", why.trim_end())),
         }
     }
+    let homes: Vec<_> = projects.iter().filter(|(_, p)| p.home).map(|(name, _)| format!("{name}.toml")).collect();
+    if homes.len() > 1 {
+        wrong.push(format!("{}: only one can be `home`", homes.join(", ")));
+    }
     wrong.sort();
     (projects, wrong)
 }
@@ -382,6 +389,20 @@ mod tests {
             let got = chart(text).err().unwrap_or_default();
             assert!(got.contains(why), "{text}: {got}");
         }
+    }
+
+    #[test]
+    fn only_one_can_be_home() {
+        let folder = std::env::temp_dir().join(format!("peek-home-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, text) in [("a", ""), ("b", "home = true")] {
+            std::fs::write(folder.join(format!("{name}.toml")), text).unwrap();
+        }
+        let (projects, wrong) = load(&folder);
+        assert_eq!((projects["a"].home, projects["b"].home, wrong.len()), (false, true, 0));
+        std::fs::write(folder.join("c.toml"), "home = true").unwrap();
+        assert_eq!(load(&folder).1, ["b.toml, c.toml: only one can be `home`"]);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

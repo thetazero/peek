@@ -55,7 +55,7 @@ fn answer(peek: &Peek, store: &Sqlite, answers: &Answers, request: &mut Request)
         _ if path.next().is_some() => plain(404, "Not found"),
         ("healthz", None, _) => plain(200, "ok"),
         ("projects", None, _) => {
-            let all: Vec<_> = peek.projects.iter().map(|(name, p)| json!([name, p.title])).collect();
+            let all: Vec<_> = peek.projects.iter().map(|(name, p)| json!([name, p.title, p.home])).collect();
             (200, "application/json", json!(all).to_string().into())
         }
         ("", None, _) | (_, None, Some(_)) if get => (200, "text/html; charset=utf-8", PAGE.into()),
